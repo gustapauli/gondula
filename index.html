@@ -260,6 +260,15 @@
     color: var(--ink-2); background: var(--bg-2); border-color: transparent;
   }
 
+  .btn.ativo {
+    border-color: var(--accent); color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .btn.ativo:hover:not(:disabled) {
+    border-color: var(--accent-hover); color: var(--accent-hover);
+    background: var(--accent-soft);
+  }
+
   /* DIVIDER */
   .divider {
     display: flex; align-items: center; gap: 12px;
@@ -322,6 +331,17 @@
     font-family: 'Arial Black', Arial, sans-serif;
     font-weight: 900; letter-spacing: -2px;
   }
+
+  /* ETIQUETA LIVRE */
+  .etiqueta.livre { justify-content: center; }
+  .etiqueta .livre-texto {
+    font-family: 'Arial Black', Arial, sans-serif;
+    font-weight: 900; text-transform: uppercase;
+    text-align: center; line-height: 1.02; letter-spacing: -1px;
+    width: 100%; word-break: break-word;
+  }
+  .etiqueta.case-livre .nome,
+  .etiqueta.case-livre .livre-texto { text-transform: none; }
 
   /* MODAIS */
   .modal-bg {
@@ -473,10 +493,10 @@
   <div class="editor">
     <div class="editor-header">
       <span class="editor-label">Produtos</span>
-      <span class="editor-hint">nome preço · um por linha</span>
+      <span class="editor-hint">nome preço · ou texto livre · um por linha</span>
     </div>
 
-    <textarea id="entrada" placeholder="BANANINHA INDIA 120GR 5,99&#10;PAPEL TOALHA NATUREZA 2 ROLOS 4,90&#10;CAFE MELITTA 500G 18,90" autofocus></textarea>
+    <textarea id="entrada" placeholder="BANANINHA INDIA 120GR 5,99&#10;PAPEL TOALHA NATUREZA 2 ROLOS 4,90&#10;180ML" autofocus></textarea>
 
     <div class="status" id="status"></div>
 
@@ -492,6 +512,11 @@
       <button class="btn" onclick="gerar()">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M5 12h14M13 5l7 7-7 7"/></svg>
         Gerar
+      </button>
+
+      <button class="btn" id="btnCase" onclick="toggleCase()" title="Alternar maiúsculas / como digitado">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18l5-12 5 12M5 14h6"/><circle cx="17.5" cy="15" r="3"/><path d="M20.5 12v6"/></svg>
+        <span>MAIÚSCULAS</span>
       </button>
 
       <button class="btn" onclick="window.print()">
@@ -691,6 +716,7 @@ async function processarFoto(event) {
     const ta = document.getElementById('entrada');
     const atual = ta.value.trim();
     ta.value = atual ? atual + '\n' + linhas : linhas;
+    gerar();
     setStatus(`${produtos.length} produto(s) adicionado(s).`, 'ok');
     sincronizarEnviar();
   } catch (e) {
@@ -764,6 +790,7 @@ async function iniciarFirebase() {
       if (r?.texto != null && r.origem !== getOrigemId()) {
         aplicandoRemoto = true;
         document.getElementById('entrada').value = r.texto;
+        gerar();
         setStatus('Sincronizado.', 'ok');
         aplicandoRemoto = false;
       }
@@ -819,11 +846,15 @@ function fitFontSize(texto, maxW, maxF, minF, bold) {
   return minF;
 }
 
+function escHTML(s) {
+  return s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
 function resolverNome(nome, maxW, maxF, minF, maxH) {
   const p = nome.split(' ');
   const m1 = Math.min(maxF, Math.floor(maxH * 0.9));
   const s1 = fitFontSize(nome, maxW, m1, minF, false);
-  if (p.length < 2) return { texto: nome, fontSize: s1 };
+  if (p.length < 2) return { texto: escHTML(nome), fontSize: s1 };
   const m2 = Math.min(maxF, Math.floor(maxH / 2.1));
   let best = null, bestD = Infinity;
   for (let i = 1; i < p.length; i++) {
@@ -834,36 +865,73 @@ function resolverNome(nome, maxW, maxF, minF, maxH) {
   const longer = best.a.length >= best.b.length ? best.a : best.b;
   const s2 = fitFontSize(longer, maxW, m2, minF, false);
   return s2 > s1 * 1.2
-    ? { texto: best.a + '<br>' + best.b, fontSize: s2 }
-    : { texto: nome, fontSize: s1 };
+    ? { texto: escHTML(best.a) + '<br>' + escHTML(best.b), fontSize: s2 }
+    : { texto: escHTML(nome), fontSize: s1 };
+}
+
+function resolverLivre(txt, maxW, maxH) {
+  const p = txt.split(' ');
+  const s1 = fitFontSize(txt, maxW, Math.min(90, Math.floor(maxH * 0.85)), 10, true);
+  if (p.length < 2) return { html: escHTML(txt), fontSize: s1 };
+  let best = null, bestD = Infinity;
+  for (let i = 1; i < p.length; i++) {
+    const a = p.slice(0, i).join(' '), b = p.slice(i).join(' ');
+    const d = Math.abs(a.length - b.length);
+    if (d < bestD) { bestD = d; best = { a, b }; }
+  }
+  const longer = best.a.length >= best.b.length ? best.a : best.b;
+  const s2 = fitFontSize(longer, maxW, Math.floor(maxH / 2.15), 10, true);
+  return s2 > s1 * 1.15
+    ? { html: escHTML(best.a) + '<br>' + escHTML(best.b), fontSize: s2 }
+    : { html: escHTML(txt), fontSize: s1 };
+}
+
+/* ============ CASE (MAIÚSCULAS / LIVRE) ============ */
+let manterCase = localStorage.getItem('paulifest_case') === '1';
+function toggleCase() {
+  manterCase = !manterCase;
+  localStorage.setItem('paulifest_case', manterCase ? '1' : '0');
+  atualizarBtnCase();
+  gerar();
+}
+function atualizarBtnCase() {
+  const b = document.getElementById('btnCase');
+  b.classList.toggle('ativo', manterCase);
+  b.querySelector('span').textContent = manterCase ? 'Aa livre' : 'MAIÚSCULAS';
 }
 
 function gerar() {
-  const texto = document.getElementById('entrada').value.trim();
-  if (!texto) return;
-  const linhas = texto.split('\n').filter(l => l.trim());
+  const texto = document.getElementById('entrada').value;
   const preview = document.getElementById('preview');
   preview.innerHTML = '';
+  const linhas = texto.split('\n').map(l => l.trim()).filter(Boolean);
   const W = 290, H = Math.floor(113 * 0.33);
   let count = 0;
 
   linhas.forEach(l => {
-    l = l.trim();
-    const m = l.match(/^(.+?)\s+R?\$?\s*([\d]+[.,][\d]{1,2})\s*$/);
-    if (!m) return;
-    let nome = m[1].trim().toUpperCase().substring(0, 40);
-    const preco = parseFloat(m[2].replace(',', '.'));
-    if (isNaN(preco)) return;
-    const fmt = preco.toFixed(2).replace('.', ',');
-    const ps = fitFontSize('R$ ' + fmt, W, 75, 30, true);
-    const cs = Math.round(ps * 0.36);
-    const nr = resolverNome(nome, W, 18, 9, H);
-
     const el = document.createElement('div');
     el.className = 'etiqueta';
-    el.innerHTML = `
-      <div class="nome-area"><div class="nome" style="font-size:${nr.fontSize}px">${nr.texto}</div></div>
-      <div class="preco-area"><span class="cifrao" style="font-size:${cs}px">R$</span><span class="preco-valor" style="font-size:${ps}px">${fmt}</span></div>`;
+    if (manterCase) el.classList.add('case-livre');
+    const m = l.match(/^(.+?)\s+R?\$?\s*([\d]+[.,][\d]{1,2})\s*$/);
+    const preco = m ? parseFloat(m[2].replace(',', '.')) : NaN;
+
+    if (m && !isNaN(preco)) {
+      // MODELO — igual ao atual
+      const nome = (manterCase ? m[1].trim() : m[1].trim().toUpperCase()).substring(0, 40);
+      const fmt = preco.toFixed(2).replace('.', ',');
+      const ps = fitFontSize('R$ ' + fmt, W, 75, 30, true);
+      const cs = Math.round(ps * 0.36);
+      const nr = resolverNome(nome, W, 18, 9, H);
+      el.innerHTML = `
+        <div class="nome-area"><div class="nome" style="font-size:${nr.fontSize}px">${nr.texto}</div></div>
+        <div class="preco-area"><span class="cifrao" style="font-size:${cs}px">R$</span><span class="preco-valor" style="font-size:${ps}px">${fmt}</span></div>`;
+    } else {
+      // LIVRE — texto ocupa a etiqueta toda
+      const txt = (manterCase ? l : l.toUpperCase()).substring(0, 60);
+      const r = resolverLivre(txt, W, 105);
+      el.classList.add('livre');
+      el.innerHTML = `<div class="livre-texto" style="font-size:${r.fontSize}px">${r.html}</div>`;
+    }
     preview.appendChild(el);
     count++;
   });
@@ -880,14 +948,15 @@ function limpar() {
 }
 
 /* ============ EVENTS ============ */
-document.getElementById('entrada').addEventListener('paste', () => { setTimeout(() => { gerar(); sincronizarEnviar(); }, 100); });
-document.getElementById('entrada').addEventListener('input', sincronizarEnviar);
+document.getElementById('entrada').addEventListener('input', () => { gerar(); sincronizarEnviar(); });
 document.querySelectorAll('.modal-bg').forEach(m => m.addEventListener('click', (e) => { if (e.target === m) fecharConfig(); }));
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') fecharConfig(); });
 
 /* ============ INIT ============ */
 atualizarBotoesConfig();
+atualizarBtnCase();
 iniciarFirebase();
+gerar();
 </script>
 
 </body>
